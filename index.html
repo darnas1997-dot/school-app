@@ -64,6 +64,20 @@ async function show() {
       html += '<h3>الغياب والتأخير</h3>' + (A.length ? A.map(a =>
         `<p>${esc(a.students.full_name)}، ${esc(a.students.classes.name)}<br>الحصة ${a.period}: <b>${a.status === 'late' ? 'متأخر' : 'غائب'}</b></p>`).join('')
         : '<p>لا يوجد غياب مسجل.</p>') + '<button data-r="1" class="go">تحديث</button>';
+    } else if (me.role === 'p') {
+      const S = await api('/rest/v1/students?select=id,full_name,class_id,classes(name)&order=full_name');
+      for (const k of S) {
+        const L = await api('/rest/v1/lessons?select=period,subject,profiles(full_name)&class_id=eq.' + k.class_id + '&day=eq.' + day + '&order=period');
+        const A = await api('/rest/v1/student_attendance?select=period,status&student_id=eq.' + k.id + '&on_date=eq.' + date);
+        const N = await api('/rest/v1/notes?select=kind,body&student_id=eq.' + k.id + '&order=created_at.desc');
+        html += '<h3>' + esc(k.full_name) + '، ' + esc(k.classes.name) + '</h3>' + (L.length ? L.map(l => {
+          const a = A.find(x => x.period === l.period);
+          return `<p>الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles.full_name)})` +
+            (a ? `<br><b style="color:#e5534b">ابنك ${a.status === 'late' ? 'متأخر' : 'غائب'}</b>` : '') + '</p>';
+        }).join('') : '<p>لا توجد حصص في هذا اليوم.</p>') +
+          '<h4>الملاحظات والإنذارات</h4>' + (N.length ? N.map(x => `<p>${x.kind === 'warning' ? 'إنذار' : 'ملاحظة'}: ${esc(x.body)}</p>`).join('') : '<p>لا توجد.</p>');
+      }
+      html += '<button data-r="1" class="go">تحديث</button>';
     } else html += '<p>شاشة هذا الدور لم تُبنَ بعد.</p>';
   } catch (err) { html += '<p>تعذر تحميل البيانات (' + err.message + ')</p>'; }
   app.innerHTML = html;
