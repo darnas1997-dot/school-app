@@ -60,7 +60,7 @@ async function show() {
       html += L.length ? '<h3>حصصي: اضغط لتسجيل الحضور</h3>' + L.map(l =>
         `<button data-c="${l.class_id}" data-q="${l.period}">الحصة ${l.period}: ${esc(l.subject)}، ${esc(l.classes.name)}</button>`).join('')
         : '<p>لا توجد حصص في هذا اليوم.</p>';
-    } else if (me.role === 'a') {
+    } else if (me.role === 'a' || me.role === 's') {
       const A = await api('/rest/v1/student_attendance?select=period,status,students(full_name,classes(name))&on_date=eq.' + date);
       html += '<h3>الغياب والتأخير</h3>' + (A.length ? A.map(a =>
         `<p>${esc(a.students.full_name)}، ${esc(a.students.classes.name)}<br>الحصة ${a.period}: <b>${a.status === 'late' ? 'متأخر' : 'غائب'}</b></p>`).join('')
@@ -70,16 +70,19 @@ async function show() {
       for (const k of S) {
         const L = await api('/rest/v1/lessons?select=period,subject,profiles(full_name)&class_id=eq.' + k.class_id + '&day=eq.' + day + '&order=period');
         const A = await api('/rest/v1/student_attendance?select=period,status&student_id=eq.' + k.id + '&on_date=eq.' + date);
+        const TA = await api('/rest/v1/lessons?select=period,teacher_id&class_id=eq.' + k.class_id + '&day=eq.' + day);
+        const OUT = (await api('/rest/v1/teacher_attendance?select=teacher_id&approved=is.true&status=in.(absent,leave)&on_date=eq.' + date)).map(x => x.teacher_id);
         const N = await api('/rest/v1/notes?select=kind,body&student_id=eq.' + k.id + '&order=created_at.desc');
         html += '<h3>' + esc(k.full_name) + '، ' + esc(k.classes.name) + '</h3>' + (L.length ? L.map(l => {
           const a = A.find(x => x.period === l.period);
           return `<p>الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles.full_name)})` +
+            (TA.some(t => t.period === l.period && OUT.includes(t.teacher_id)) ? '<br><b style="color:#e5534b">لم تُدرَّس الحصة: المدرس غائب</b>' : '') +
             (a ? `<br><b style="color:#e5534b">ابنك ${a.status === 'late' ? 'متأخر' : 'غائب'}</b>` : '') + '</p>';
         }).join('') : '<p>لا توجد حصص في هذا اليوم.</p>') +
           '<h4>الملاحظات والإنذارات</h4>' + (N.length ? N.map(x => `<p>${x.kind === 'warning' ? 'إنذار' : 'ملاحظة'}: ${esc(x.body)}</p>`).join('') : '<p>لا توجد.</p>');
       }
       html += '<button data-r="1" class="go">تحديث</button>';
-    } else html += '<p>شاشة هذا الدور لم تُبنَ بعد.</p>';
+    }
   } catch (err) { html += '<p>تعذر تحميل البيانات (' + err.message + ')</p>'; }
   try { html += await extras(); } catch (err) { html += '<p>تعذر تحميل بعض البيانات (' + err.message + ')</p>'; }
   app.innerHTML = html + '<button data-out="1">تسجيل الخروج</button>';
@@ -97,6 +100,7 @@ async function attendance(c, q) {
   } catch (err) { msg.textContent = 'خطأ (' + err.message + ')'; }
 }
 
+const TS = {late:'متأخر', absent:'غائب', leave:'إجازة'};
 const KINDS = {monthly:'تطبيق شهري', exercise:'تمرين', midterm:'امتحان نصفي', final:'امتحان نهائي'};
 const title = t => '<h3>' + t + '</h3>';
 
@@ -104,6 +108,25 @@ async function extras() {
   let h = '';
   const N = await api('/rest/v1/announcements?select=body&order=created_at.desc&limit=5');
   h += title('إعلانات المدرسة') + (N.length ? N.map(x => '<p>📢 ' + esc(x.body) + '</p>').join('') : '<p>لا توجد.</p>');
+  if (me.role === 'u') {
+    const day = new Date(date + 'T12:00').getDay();
+    const L = await api('/rest/v1/lessons?select=period,subject,classes(name),profiles(full_name)&day=eq.' + day + '&order=class_id,period');
+    h += title('الجدول العام لليوم') + (L.length ? L.map(l => `<p>${esc(l.classes.name)}، الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles.full_name)})</p>`).join('') : '<p>لا توجد حصص.</p>');
+    const S = await api('/rest/v1/students?select=id,full_name,student_no,classes(name)&order=class_id,full_name');
+    h += title('الطلبة') + S.map(k => `<button data-note="${k.id}">${esc(k.full_name)} (${esc(k.student_no)})، ${esc(k.classes.name)}</button>`).join('');
+    const T = await api('/rest/v1/profiles?select=id,full_name&role=eq.t&order=full_name');
+    h += title('غياب أو تأخير مدرس') + '<form data-form="ta"><select name="t">' + T.map(t => `<option value="${t.id}">${esc(t.full_name)}</option>`).join('') +
+      '</select><select name="st">' + Object.keys(TS).map(k => `<option value="${k}">${TS[k]}</option>`).join('') + '</select><button class="go">إرسال للإدارة (بتاريخ اليوم المختار)</button></form>';
+  }
+  if (me.role === 'a' || me.role === 'u') {
+    const R = await api('/rest/v1/teacher_attendance?select=teacher_id,on_date,status,approved,profiles(full_name)&on_date=eq.' + date);
+    h += title('حضور المدرسين') + (R.length ? R.map(r => `<p>${esc(r.profiles.full_name)}: ${TS[r.status]} ${r.approved ? '✅ مسجل' : '⏳ بانتظار الموافقة'}</p>` +
+      (me.role === 'a' && !r.approved ? `<button class="go" data-ok="${r.teacher_id}">قبول</button><button data-no="${r.teacher_id}">رفض</button>` : '')).join('') : '<p>لا يوجد.</p>');
+  }
+  if (me.role === 's') {
+    const H = await api('/rest/v1/health_records?select=details,students(full_name)');
+    h += title('الملاحظات الصحية (سري)') + (H.length ? H.map(x => `<p>${esc(x.students.full_name)}: ${esc(x.details)}</p>`).join('') : '<p>لا توجد.</p>');
+  }
   if (me.role === 'a') {
     const C = await api('/rest/v1/classes?select=id,name&order=id');
     h += '<form data-form="ann"><textarea name="body" required rows="3" placeholder="إعلان جديد"></textarea><button class="go">نشر الإعلان</button></form>' +
@@ -121,6 +144,8 @@ async function extras() {
       const X = await api('/rest/v1/exams?select=subject,kind,on_date&class_id=eq.' + k.class_id + '&order=on_date');
       h += title('مواعيد امتحانات ' + esc(k.full_name)) + (X.length ? X.map(x => `<p>${esc(x.subject)}: ${KINDS[x.kind]}، ${x.on_date}</p>`).join('') : '<p>لا توجد.</p>');
     }
+    h += title('ملاحظة صحية للأخصائية') + '<form data-form="health"><select name="s">' + S.map(k => `<option value="${k.id}">${esc(k.full_name)}</option>`).join('') +
+      '</select><textarea name="body" required rows="3" placeholder="دواء أو مرض مزمن (تحل محل السابقة)"></textarea><button class="go">حفظ</button></form>';
     h += title('مراسلة سرية') + '<form data-form="msg"><select name="s">' + S.map(k => `<option value="${k.id}">${esc(k.full_name)}</option>`).join('') +
       '</select><select name="to"><option value="s">إلى الأخصائية</option><option value="a">إلى الإدارة</option></select><textarea name="body" required rows="3" placeholder="اكتب رسالتك"></textarea><button class="go">إرسال</button></form>';
   }
@@ -131,6 +156,13 @@ app.onclick = async e => {
   const d = e.target.dataset;
   if (d.out) return location.reload();
   if (d.r) return show();
+  if (d.ok || d.no) {
+    try {
+      const q = `/rest/v1/teacher_attendance?teacher_id=eq.${d.ok || d.no}&on_date=eq.${date}`;
+      await api(q, d.ok ? {method: 'PATCH', body: JSON.stringify({approved: true})} : {method: 'DELETE'});
+      return show();
+    } catch (err) { msg.textContent = 'لم يُحفظ (' + err.message + ')'; return; }
+  }
   if (d.note) {
     app.innerHTML = `<button data-r="1">رجوع</button><form data-form="note" data-id="${d.note}"><textarea name="body" required rows="4" placeholder="اكتب النص"></textarea><button class="go" value="note">إرسال ملاحظة</button><button class="bad" value="warning">إرسال إنذار</button></form>`;
     return;
@@ -152,15 +184,17 @@ app.onsubmit = async e => {
   e.preventDefault();
   const x = e.target, type = x.dataset.form, b = e.submitter;
   const v = k => x.elements[k].value.trim();
-  let table, row;
+  let table, row, opt = {}, q = '';
   if (type === 'note') { table = 'notes'; row = {student_id: +x.dataset.id, kind: b.value, body: v('body')}; }
   if (type === 'ann') { table = 'announcements'; row = {body: v('body')}; }
   if (type === 'exam') { table = 'exams'; row = {class_id: +v('c'), subject: v('subject'), kind: v('kind'), on_date: v('on')}; }
   if (type === 'msg') { table = 'messages'; row = {student_id: +v('s'), to_role: v('to'), body: v('body')}; }
+  if (type === 'ta') { table = 'teacher_attendance'; row = {teacher_id: v('t'), on_date: date, status: v('st')}; }
+  if (type === 'health') { table = 'health_records'; row = {student_id: +v('s'), details: v('body')}; q = '?on_conflict=student_id'; opt = {Prefer: 'resolution=merge-duplicates'}; }
   if (Object.values(row).includes('')) return;
   b.disabled = true;
   try {
-    await api('/rest/v1/' + table, {method: 'POST', body: JSON.stringify(row)});
+    await api('/rest/v1/' + table + q, {method: 'POST', headers: opt, body: JSON.stringify(row)});
     await show();
     msg.textContent = '✅ تم بنجاح';
     scrollTo(0, 0);
