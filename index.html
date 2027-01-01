@@ -68,14 +68,14 @@ async function show() {
     } else if (me.role === 'p') {
       const S = await api('/rest/v1/students?select=id,full_name,class_id,classes(name)&order=full_name');
       for (const k of S) {
-        const L = await api('/rest/v1/lessons?select=period,subject,profiles(full_name)&class_id=eq.' + k.class_id + '&day=eq.' + day + '&order=period');
+        const L = await api('/rest/v1/lessons?select=period,subject,teacher_name,profiles(full_name)&class_id=eq.' + k.class_id + '&day=eq.' + day + '&order=period');
         const A = await api('/rest/v1/student_attendance?select=period,status&student_id=eq.' + k.id + '&on_date=eq.' + date);
         const TA = await api('/rest/v1/lessons?select=period,teacher_id&class_id=eq.' + k.class_id + '&day=eq.' + day);
         const OUT = (await api('/rest/v1/teacher_attendance?select=teacher_id&approved=is.true&status=in.(absent,leave)&on_date=eq.' + date)).map(x => x.teacher_id);
         const N = await api('/rest/v1/notes?select=kind,body&student_id=eq.' + k.id + '&order=created_at.desc');
         html += '<h3>' + esc(k.full_name) + '، ' + esc(k.classes.name) + '</h3>' + (L.length ? L.map(l => {
           const a = A.find(x => x.period === l.period);
-          return `<p>الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles.full_name)})` +
+          return `<p>الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles ? l.profiles.full_name : l.teacher_name)})` +
             (TA.some(t => t.period === l.period && OUT.includes(t.teacher_id)) ? '<br><b style="color:#e5534b">لم تُدرَّس الحصة: المدرس غائب</b>' : '') +
             (a ? `<br><b style="color:#e5534b">ابنك ${a.status === 'late' ? 'متأخر' : 'غائب'}</b>` : '') + '</p>';
         }).join('') : '<p>لا توجد حصص في هذا اليوم.</p>') +
@@ -110,8 +110,8 @@ async function extras() {
   h += title('إعلانات المدرسة') + (N.length ? N.map(x => '<p>📢 ' + esc(x.body) + '</p>').join('') : '<p>لا توجد.</p>');
   if (me.role === 'u') {
     const day = new Date(date + 'T12:00').getDay();
-    const L = await api('/rest/v1/lessons?select=period,subject,classes(name),profiles(full_name)&day=eq.' + day + '&order=class_id,period');
-    h += title('الجدول العام لليوم') + (L.length ? L.map(l => `<p>${esc(l.classes.name)}، الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles.full_name)})</p>`).join('') : '<p>لا توجد حصص.</p>');
+    const L = await api('/rest/v1/lessons?select=period,subject,teacher_name,classes(name),profiles(full_name)&day=eq.' + day + '&order=class_id,period');
+    h += title('الجدول العام لليوم') + (L.length ? L.map(l => `<p>${esc(l.classes.name)}، الحصة ${l.period}: ${esc(l.subject)} (${esc(l.profiles ? l.profiles.full_name : l.teacher_name)})</p>`).join('') : '<p>لا توجد حصص.</p>');
     const S = await api('/rest/v1/students?select=id,full_name,student_no,classes(name)&order=class_id,full_name');
     h += title('الطلبة') + S.map(k => `<button data-note="${k.id}">${esc(k.full_name)} (${esc(k.student_no)})، ${esc(k.classes.name)}</button>`).join('');
     const T = await api('/rest/v1/profiles?select=id,full_name&role=eq.t&order=full_name');
@@ -128,6 +128,7 @@ async function extras() {
     h += title('الملاحظات الصحية (سري)') + (H.length ? H.map(x => `<p>${esc(x.students.full_name)}: ${esc(x.details)}</p>`).join('') : '<p>لا توجد.</p>');
   }
   if (me.role === 'a') {
+    h += title('استيراد الجدول من ملف') + '<p>يحل محل الجدول الحالي كله.</p><input type="file" id="imp" accept=".json,application/json">';
     const C = await api('/rest/v1/classes?select=id,name&order=id');
     h += '<form data-form="ann"><textarea name="body" required rows="3" placeholder="إعلان جديد"></textarea><button class="go">نشر الإعلان</button></form>' +
       title('إضافة موعد امتحان') + '<form data-form="exam"><select name="c">' + C.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
@@ -200,7 +201,24 @@ app.onsubmit = async e => {
     scrollTo(0, 0);
   } catch (err) { msg.textContent = 'لم يُحفظ (' + err.message + ')'; b.disabled = false; scrollTo(0, 0); }
 };
-app.onchange = e => { if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
+async function importFile(file) {
+  try {
+    const rows = JSON.parse(await file.text());
+    const C = await api('/rest/v1/classes?select=id,name');
+    const data = rows.map(r => {
+      const c = C.find(x => x.name === r.class);
+      if (!c || !r.teacher) throw new Error('ملف غير صحيح');
+      return {class_id: c.id, day: r.day, period: r.period, subject: r.subject, teacher_id: null, teacher_name: r.teacher};
+    });
+    if (!data.length || !confirm('استيراد ' + data.length + ' حصة بدل الجدول الحالي؟')) return;
+    await api('/rest/v1/lessons?day=gte.0', {method: 'DELETE'});
+    await api('/rest/v1/lessons', {method: 'POST', body: JSON.stringify(data)});
+    msg.textContent = '✅ تم استيراد ' + data.length + ' حصة';
+  } catch (err) { msg.textContent = 'فشل الاستيراد (' + err.message + ')'; }
+  scrollTo(0, 0);
+}
+app.onchange = e => {
+  if (e.target.id === 'imp' && e.target.files[0]) importFile(e.target.files[0]); if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
 </script>
 </body>
 </html>
