@@ -11,6 +11,7 @@ h1{font-size:19px;background:#0f5c5a;color:#fff;padding:16px;border-radius:12px}
 input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:13px;margin:8px 0;border-radius:10px;border:1px solid #888}
 .go{background:#0f5c5a;color:#fff;border:0}.bad{background:#c62828;color:#fff;border:0}.late{background:#b7791f;color:#fff;border:0}
 #msg{font-weight:700;text-align:center}
+select,textarea{display:block;width:100%;box-sizing:border-box;font:inherit;padding:12px;margin:8px 0;border-radius:10px}
 </style>
 </head>
 <body>
@@ -80,7 +81,8 @@ async function show() {
       html += '<button data-r="1" class="go">تحديث</button>';
     } else html += '<p>شاشة هذا الدور لم تُبنَ بعد.</p>';
   } catch (err) { html += '<p>تعذر تحميل البيانات (' + err.message + ')</p>'; }
-  app.innerHTML = html;
+  try { html += await extras(); } catch (err) { html += '<p>تعذر تحميل بعض البيانات (' + err.message + ')</p>'; }
+  app.innerHTML = html + '<button data-out="1">تسجيل الخروج</button>';
 }
 
 async function attendance(c, q) {
@@ -95,11 +97,42 @@ async function attendance(c, q) {
   } catch (err) { msg.textContent = 'خطأ (' + err.message + ')'; }
 }
 
+const KINDS = {monthly:'تطبيق شهري', exercise:'تمرين', midterm:'امتحان نصفي', final:'امتحان نهائي'};
+const title = t => '<h3>' + t + '</h3>';
+
+async function extras() {
+  let h = '';
+  const N = await api('/rest/v1/announcements?select=body&order=created_at.desc&limit=5');
+  h += title('إعلانات المدرسة') + (N.length ? N.map(x => '<p>📢 ' + esc(x.body) + '</p>').join('') : '<p>لا توجد.</p>');
+  if (me.role === 'a') {
+    const C = await api('/rest/v1/classes?select=id,name&order=id');
+    h += '<form data-form="ann"><textarea name="body" required rows="3" placeholder="إعلان جديد"></textarea><button class="go">نشر الإعلان</button></form>' +
+      title('إضافة موعد امتحان') + '<form data-form="exam"><select name="c">' + C.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
+      '</select><input name="subject" required placeholder="المادة"><select name="kind">' + Object.keys(KINDS).map(k => `<option value="${k}">${KINDS[k]}</option>`).join('') +
+      '</select><input type="date" name="on" required><button class="go">حفظ الموعد</button></form>';
+  }
+  if (me.role === 'a' || me.role === 's') {
+    const M = await api('/rest/v1/messages?select=body,students(full_name)&to_role=eq.' + me.role + '&order=created_at.desc');
+    h += title('رسائل أولياء الأمور') + (M.length ? M.map(m => `<p>ولي أمر ${esc(m.students ? m.students.full_name : '')}: ${esc(m.body)}</p>`).join('') : '<p>لا توجد.</p>');
+  }
+  if (me.role === 'p') {
+    const S = await api('/rest/v1/students?select=id,full_name,class_id&order=full_name');
+    for (const k of S) {
+      const X = await api('/rest/v1/exams?select=subject,kind,on_date&class_id=eq.' + k.class_id + '&order=on_date');
+      h += title('مواعيد امتحانات ' + esc(k.full_name)) + (X.length ? X.map(x => `<p>${esc(x.subject)}: ${KINDS[x.kind]}، ${x.on_date}</p>`).join('') : '<p>لا توجد.</p>');
+    }
+    h += title('مراسلة سرية') + '<form data-form="msg"><select name="s">' + S.map(k => `<option value="${k.id}">${esc(k.full_name)}</option>`).join('') +
+      '</select><select name="to"><option value="s">إلى الأخصائية</option><option value="a">إلى الإدارة</option></select><textarea name="body" required rows="3" placeholder="اكتب رسالتك"></textarea><button class="go">إرسال</button></form>';
+  }
+  return h;
+}
+
 app.onclick = async e => {
   const d = e.target.dataset;
+  if (d.out) return location.reload();
   if (d.r) return show();
   if (d.note) {
-    app.innerHTML = `<button data-r="1">رجوع</button><form data-id="${d.note}"><select name="kind" style="width:100%;font:inherit;padding:12px"><option value="note">ملاحظة</option><option value="warning">إنذار</option></select><textarea name="body" required rows="4" style="width:100%;box-sizing:border-box;font:inherit" placeholder="اكتب النص"></textarea><button class="go">إرسال لولي الأمر</button></form>`;
+    app.innerHTML = `<button data-r="1">رجوع</button><form data-form="note" data-id="${d.note}"><textarea name="body" required rows="4" placeholder="اكتب النص"></textarea><button class="go" value="note">إرسال ملاحظة</button><button class="bad" value="warning">إرسال إنذار</button></form>`;
     return;
   }
   if (d.s) {
@@ -117,14 +150,21 @@ app.onclick = async e => {
 };
 app.onsubmit = async e => {
   e.preventDefault();
-  const x = e.target, body = x.elements.body.value.trim();
-  if (!body) return;
-  x.querySelector('button').disabled = true;
+  const x = e.target, type = x.dataset.form, b = e.submitter;
+  const v = k => x.elements[k].value.trim();
+  let table, row;
+  if (type === 'note') { table = 'notes'; row = {student_id: +x.dataset.id, kind: b.value, body: v('body')}; }
+  if (type === 'ann') { table = 'announcements'; row = {body: v('body')}; }
+  if (type === 'exam') { table = 'exams'; row = {class_id: +v('c'), subject: v('subject'), kind: v('kind'), on_date: v('on')}; }
+  if (type === 'msg') { table = 'messages'; row = {student_id: +v('s'), to_role: v('to'), body: v('body')}; }
+  if (Object.values(row).includes('')) return;
+  b.disabled = true;
   try {
-    await api('/rest/v1/notes', {method: 'POST', body: JSON.stringify({student_id: +x.dataset.id, kind: x.elements.kind.value, body})});
+    await api('/rest/v1/' + table, {method: 'POST', body: JSON.stringify(row)});
     await show();
-    msg.textContent = '✅ تم الإرسال';
-  } catch (err) { msg.textContent = 'لم يُرسل (' + err.message + ')'; x.querySelector('button').disabled = false; }
+    msg.textContent = '✅ تم بنجاح';
+    scrollTo(0, 0);
+  } catch (err) { msg.textContent = 'لم يُحفظ (' + err.message + ')'; b.disabled = false; scrollTo(0, 0); }
 };
 app.onchange = e => { if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
 </script>
