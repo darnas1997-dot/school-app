@@ -90,7 +90,7 @@ async function attendance(c, q) {
     app.innerHTML = '<button data-r="1">رجوع</button><p>اضغط على الاسم: غائب، ثم متأخر، ثم حاضر. يُحفظ تلقائياً.</p>' +
       S.map(s => {
         const st = (A.find(a => a.student_id === s.id) || {}).status || '';
-        return `<button class="${st === 'absent' ? 'bad' : st === 'late' ? 'late' : ''}" data-s="${s.id}" data-st="${st}" data-c="${c}" data-q="${q}">${esc(s.full_name)}: ${st === 'absent' ? 'غائب' : st === 'late' ? 'متأخر' : 'حاضر'}</button>`;
+        return `<button class="${st === 'absent' ? 'bad' : st === 'late' ? 'late' : ''}" data-s="${s.id}" data-st="${st}" data-c="${c}" data-q="${q}">${esc(s.full_name)}: ${st === 'absent' ? 'غائب' : st === 'late' ? 'متأخر' : 'حاضر'}</button><button data-note="${s.id}">✎ ملاحظة / إنذار: ${esc(s.full_name)}</button><hr>`;
       }).join('');
   } catch (err) { msg.textContent = 'خطأ (' + err.message + ')'; }
 }
@@ -98,6 +98,10 @@ async function attendance(c, q) {
 app.onclick = async e => {
   const d = e.target.dataset;
   if (d.r) return show();
+  if (d.note) {
+    app.innerHTML = `<button data-r="1">رجوع</button><form data-id="${d.note}"><select name="kind" style="width:100%;font:inherit;padding:12px"><option value="note">ملاحظة</option><option value="warning">إنذار</option></select><textarea name="body" required rows="4" style="width:100%;box-sizing:border-box;font:inherit" placeholder="اكتب النص"></textarea><button class="go">إرسال لولي الأمر</button></form>`;
+    return;
+  }
   if (d.s) {
     e.target.disabled = true;
     try {
@@ -110,6 +114,17 @@ app.onclick = async e => {
     } catch (err) { msg.textContent = 'لم يُحفظ (' + err.message + ')'; }
   }
   if (d.c) attendance(d.c, d.q);
+};
+app.onsubmit = async e => {
+  e.preventDefault();
+  const x = e.target, body = x.elements.body.value.trim();
+  if (!body) return;
+  x.querySelector('button').disabled = true;
+  try {
+    await api('/rest/v1/notes', {method: 'POST', body: JSON.stringify({student_id: +x.dataset.id, kind: x.elements.kind.value, body})});
+    await show();
+    msg.textContent = '✅ تم الإرسال';
+  } catch (err) { msg.textContent = 'لم يُرسل (' + err.message + ')'; x.querySelector('button').disabled = false; }
 };
 app.onchange = e => { if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
 </script>
