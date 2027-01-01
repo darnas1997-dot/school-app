@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مدرسة عبد الله الهوني</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,sans-serif;max-width:420px;margin:auto;padding:16px;line-height:1.7}
+h1{font-size:20px;background:#0f5c5a;color:#fff;padding:16px;border-radius:12px}
+input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:14px;margin:10px 0;border-radius:10px;border:1px solid #888}
+button{background:#0f5c5a;color:#fff;border:0}
+#msg{font-weight:700;text-align:center}
+</style>
+</head>
+<body>
+<h1>مدرسة عبد الله الهوني الثانوية للبنين</h1>
+<form id="f">
+  <input id="n" inputmode="numeric" placeholder="رقم الدخول" required>
+  <input id="p" type="password" placeholder="الرقم السري" required>
+  <button>دخول</button>
+</form>
+<p id="msg"></p>
+<script>
+const URL_ = 'https://scaxcqpwqivpzoyxmlxc.supabase.co';
+const KEY = 'sb_publishable_JmjsceN-lbwmxfY4ybdpCg_RPK4Ai80';
+const ROLES = {a:'الإدارة', u:'الإشراف', t:'مدرس', s:'أخصائية', p:'ولي أمر'};
+
+f.onsubmit = async e => {
+  e.preventDefault();
+  msg.textContent = 'جارٍ الدخول...';
+  try {
+    const r = await fetch(URL_ + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: {apikey: KEY, 'Content-Type': 'application/json'},
+      body: JSON.stringify({email: n.value.trim() + '@school.local', password: p.value})
+    });
+    const d = await r.json();
+    if (!r.ok) { msg.textContent = 'الرقم أو الرقم السري غير صحيح (' + r.status + ')'; return; }
+
+    const r2 = await fetch(URL_ + '/rest/v1/profiles?select=full_name,role&id=eq.' + d.user.id, {
+      headers: {apikey: KEY, Authorization: 'Bearer ' + d.access_token}
+    });
+    const rows = await r2.json();
+    if (!r2.ok || !rows.length) { msg.textContent = 'دخلت، لكن تعذرت قراءة بياناتك (' + r2.status + ')'; return; }
+
+    msg.textContent = '✅ أهلاً ' + rows[0].full_name + ' (' + ROLES[rows[0].role] + ')';
+    f.hidden = true;
+  } catch (err) {
+    msg.textContent = 'تعذر الاتصال. تأكد من الإنترنت.';
+  }
+};
+</script>
+</body>
+</html>
