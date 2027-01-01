@@ -85,7 +85,7 @@ async function show() {
     }
   } catch (err) { html += '<p>تعذر تحميل البيانات (' + err.message + ')</p>'; }
   try { html += await extras(); } catch (err) { html += '<p>تعذر تحميل بعض البيانات (' + err.message + ')</p>'; }
-  app.innerHTML = html + '<button data-out="1">تسجيل الخروج</button>';
+  app.innerHTML = html + '<button data-pw="1">تغيير الرقم السري</button><button data-out="1">تسجيل الخروج</button>';
 }
 
 async function attendance(c, q) {
@@ -129,6 +129,7 @@ async function extras() {
   }
   if (me.role === 'a') {
     h += title('استيراد الجدول من ملف') + '<p>يحل محل الجدول الحالي كله.</p><input type="file" id="imp" accept=".json,application/json">';
+    h += title('استيراد الطلبة من ملف') + '<p>ملف CSV بثلاثة أعمدة: رقم الطالب، الاسم، الفصل.</p><input type="file" id="stu" accept=".csv,text/csv,text/comma-separated-values">';
     const C = await api('/rest/v1/classes?select=id,name&order=id');
     h += '<form data-form="ann"><textarea name="body" required rows="3" placeholder="إعلان جديد"></textarea><button class="go">نشر الإعلان</button></form>' +
       title('إضافة موعد امتحان') + '<form data-form="exam"><select name="c">' + C.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
@@ -157,6 +158,10 @@ app.onclick = async e => {
   const d = e.target.dataset;
   if (d.out) return location.reload();
   if (d.r) return show();
+  if (d.pw) {
+    app.innerHTML = '<button data-r="1">رجوع</button><form data-form="pw"><input type="password" name="a" minlength="8" required placeholder="رقم سري جديد (8 خانات على الأقل)"><input type="password" name="b" minlength="8" required placeholder="أعد كتابته"><button class="go">حفظ</button></form>';
+    return;
+  }
   if (d.ok || d.no) {
     try {
       const q = `/rest/v1/teacher_attendance?teacher_id=eq.${d.ok || d.no}&on_date=eq.${date}`;
@@ -185,6 +190,15 @@ app.onsubmit = async e => {
   e.preventDefault();
   const x = e.target, type = x.dataset.form, b = e.submitter;
   const v = k => x.elements[k].value.trim();
+  if (type === 'pw') {
+    if (v('a') !== v('b')) { msg.textContent = 'الرقمان غير متطابقين'; return; }
+    try {
+      await api('/auth/v1/user', {method: 'PUT', body: JSON.stringify({password: v('a')})});
+      await show();
+      msg.textContent = '✅ تم تغيير الرقم السري';
+    } catch (err) { msg.textContent = 'لم يتغير (' + err.message + ')'; }
+    return;
+  }
   let table, row, opt = {}, q = '';
   if (type === 'note') { table = 'notes'; row = {student_id: +x.dataset.id, kind: b.value, body: v('body')}; }
   if (type === 'ann') { table = 'announcements'; row = {body: v('body')}; }
@@ -217,7 +231,30 @@ async function importFile(file) {
   } catch (err) { msg.textContent = 'فشل الاستيراد (' + err.message + ')'; }
   scrollTo(0, 0);
 }
+const norm = t => t.replace(/[\s()\u200f\u200e"]/g, '').replace(/[أإآ]/g, 'ا');
+
+async function importStudents(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    let text = new TextDecoder('utf-8').decode(buf);
+    if (text.includes('\ufffd')) text = new TextDecoder('windows-1256').decode(buf);
+    const C = await api('/rest/v1/classes?select=id,name');
+    const lines = text.split(/\r?\n/).map(l => l.split(/[,;\t]/).map(x => x.trim().replace(/^"|"$/g, ''))).filter(x => x.some(Boolean)).slice(1);
+    const seen = new Set();
+    const data = lines.map((x, i) => {
+      const c = C.find(k => norm(k.name) === norm(x[2] || ''));
+      if (!x[0] || !x[1] || !c || seen.has(x[0])) throw new Error('راجع السطر ' + (i + 2));
+      seen.add(x[0]);
+      return {student_no: x[0], full_name: x[1], class_id: c.id};
+    });
+    if (!data.length || !confirm('إضافة أو تحديث ' + data.length + ' طالب؟')) return;
+    await api('/rest/v1/students?on_conflict=student_no', {method: 'POST', headers: {Prefer: 'resolution=merge-duplicates'}, body: JSON.stringify(data)});
+    msg.textContent = '✅ تم استيراد ' + data.length + ' طالب';
+  } catch (err) { msg.textContent = 'فشل الاستيراد (' + err.message + ')'; }
+  scrollTo(0, 0);
+}
 app.onchange = e => {
+  if (e.target.id === 'stu' && e.target.files[0]) importStudents(e.target.files[0]);
   if (e.target.id === 'imp' && e.target.files[0]) importFile(e.target.files[0]); if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
 </script>
 </body>
