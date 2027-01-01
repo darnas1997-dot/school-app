@@ -12,6 +12,16 @@ input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding
 .go{background:#0f5c5a;color:#fff;border:0}.bad{background:#c62828;color:#fff;border:0}.late{background:#b7791f;color:#fff;border:0}
 #msg{font-weight:700;text-align:center}
 select,textarea{display:block;width:100%;box-sizing:border-box;font:inherit;padding:12px;margin:8px 0;border-radius:10px}
+:root{--card:#fff;--line:#d5e0de}
+@media(prefers-color-scheme:dark){:root{--card:#1b2b2b;--line:#2f4948}}
+body{background:light-dark(#eef3f1,#101a1a)}
+h1{text-align:center;border-bottom:5px solid #c98a12}
+h3{border-right:5px solid #c98a12;padding-right:10px}
+#app p{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.tile{min-height:104px;margin:0;background:var(--card);color:inherit;border:1px solid var(--line);font-weight:700}
+.tile span{display:block;font-size:30px}
+.plain{background:transparent;color:inherit;border:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -85,7 +95,32 @@ async function show() {
     }
   } catch (err) { html += '<p>تعذر تحميل البيانات (' + err.message + ')</p>'; }
   try { html += await extras(); } catch (err) { html += '<p>تعذر تحميل بعض البيانات (' + err.message + ')</p>'; }
-  app.innerHTML = html + '<button data-pw="1">تغيير الرقم السري</button><button data-out="1">تسجيل الخروج</button>';
+  app.innerHTML = html + '<button class="plain" data-pw="1">تغيير الرقم السري</button><button class="plain" data-out="1">تسجيل الخروج</button>';
+  layout();
+}
+
+let sec = null;
+const ICONS = [['استيراد الطلبة','👥'],['استيراد الجدول','📥'],['إعلان','📢'],['امتحان','📝'],['رسائل','✉️'],['مراسلة','✉️'],['صحية','🩺'],['حضور المدرسين','🧑‍🏫'],['مدرس','🧑‍🏫'],['الغياب','🚫'],['الجدول','🗓️'],['حصصي','🗓️'],['الطلبة','👥']];
+
+function layout() {
+  const groups = [], home = [];
+  let cur = null;
+  for (const el of [...app.children]) {
+    if (el.id === 'dt' || el.dataset.pw || el.dataset.out) continue;
+    if (el.tagName === 'H3') { cur = {name: el.textContent, els: []}; groups.push(cur); }
+    if (cur) cur.els.push(el); else home.push(el);
+  }
+  const open = groups.find(g => g.name === sec);
+  if (!open) sec = null;
+  groups.forEach(g => g.els.forEach(el => el.hidden = g !== open));
+  if (open) {
+    home.forEach(el => el.hidden = el.tagName !== 'BUTTON');
+    app.querySelectorAll('[data-pw],[data-out]').forEach(el => el.hidden = true);
+    app.insertAdjacentHTML('afterbegin', '<button class="plain" data-home="1">→ رجوع للرئيسية</button>');
+  } else if (groups.length) {
+    const tiles = groups.map(g => `<button class="tile" data-sec="${esc(g.name)}"><span>${(ICONS.find(i => g.name.includes(i[0])) || [0, '📌'])[1]}</span>${esc(g.name.split(':')[0])}</button>`).join('');
+    app.querySelector('#dt').insertAdjacentHTML('afterend', '<div class="grid">' + tiles + '</div>');
+  }
 }
 
 async function attendance(c, q) {
@@ -157,6 +192,9 @@ async function extras() {
 app.onclick = async e => {
   const d = e.target.dataset;
   if (d.out) return location.reload();
+  const tile = e.target.closest('[data-sec]');
+  if (tile) { sec = tile.dataset.sec; msg.textContent = ''; await show(); scrollTo(0, 0); return; }
+  if (d.home) { sec = null; await show(); scrollTo(0, 0); return; }
   if (d.r) return show();
   if (d.pw) {
     app.innerHTML = '<button data-r="1">رجوع</button><form data-form="pw"><input type="password" name="a" minlength="8" required placeholder="رقم سري جديد (8 خانات على الأقل)"><input type="password" name="b" minlength="8" required placeholder="أعد كتابته"><button class="go">حفظ</button></form>';
