@@ -245,7 +245,7 @@ app.onsubmit = async e => {
     const [role, job_title] = v('job').split('|');
     b.disabled = true;
     try {
-      const r = await fetch(BASE + '/functions/v1/create-user', {method: 'POST', headers: {apikey: KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+      const r = await fetch(BASE + '/functions/v1/smart-service', {method: 'POST', headers: {apikey: KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
         body: JSON.stringify({role, job_title, login_no: v('no'), full_name: v('name'), password: v('pass')})});
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || d.message || r.status);
