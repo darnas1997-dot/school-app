@@ -100,7 +100,7 @@ async function show() {
 }
 
 let sec = null;
-const ICONS = [['استيراد الطلبة','👥'],['استيراد الجدول','📥'],['إعلان','📢'],['امتحان','📝'],['رسائل','✉️'],['مراسلة','✉️'],['صحية','🩺'],['حضور المدرسين','🧑‍🏫'],['مدرس','🧑‍🏫'],['الغياب','🚫'],['الجدول','🗓️'],['حصصي','🗓️'],['الطلبة','👥']];
+const ICONS = [['موظف','➕'],['استيراد الطلبة','👥'],['استيراد الجدول','📥'],['إعلان','📢'],['امتحان','📝'],['رسائل','✉️'],['مراسلة','✉️'],['صحية','🩺'],['حضور المدرسين','🧑‍🏫'],['مدرس','🧑‍🏫'],['الغياب','🚫'],['الجدول','🗓️'],['حصصي','🗓️'],['الطلبة','👥']];
 
 function layout() {
   const groups = [], home = [];
@@ -163,6 +163,9 @@ async function extras() {
     h += title('الملاحظات الصحية (سري)') + (H.length ? H.map(x => `<p>${esc(x.students.full_name)}: ${esc(x.details)}</p>`).join('') : '<p>لا توجد.</p>');
   }
   if (me.role === 'a') {
+    const JOBS = [['t','معلم'],['a','مدير'],['a','نائب المدير'],['u','إداري'],['u','مشرف'],['s','أخصائي اجتماعي'],['s','أخصائي نفسي'],['k','الكنترول']];
+    h += title('إضافة موظف أو معلم') + '<form data-form="user"><select name="job">' + JOBS.map(j => `<option value="${j[0]}|${j[1]}">${j[1]}</option>`).join('') +
+      '</select><input name="no" inputmode="numeric" required placeholder="رقم الدخول (الإدارة 000-099، المعلم 100-999)"><input name="name" required placeholder="الاسم (للمعلم: كما في الجدول)"><input name="pass" minlength="8" required placeholder="رقم سري مؤقت (8 خانات)"><button class="go">إنشاء الحساب</button></form>';
     h += title('استيراد الجدول من ملف') + '<p>يحل محل الجدول الحالي كله.</p><input type="file" id="imp" accept=".json,application/json">';
     h += title('استيراد الطلبة من ملف') + '<p>ملف CSV بثلاثة أعمدة: رقم الطالب، الاسم، الفصل.</p><input type="file" id="stu" accept=".csv,text/csv,text/comma-separated-values">';
     const C = await api('/rest/v1/classes?select=id,name&order=id');
@@ -235,6 +238,20 @@ app.onsubmit = async e => {
       await show();
       msg.textContent = '✅ تم تغيير الرقم السري';
     } catch (err) { msg.textContent = 'لم يتغير (' + err.message + ')'; }
+    return;
+  }
+  if (type === 'user') {
+    const [role, job_title] = v('job').split('|');
+    b.disabled = true;
+    try {
+      const r = await fetch(BASE + '/functions/v1/create-user', {method: 'POST', headers: {apikey: KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+        body: JSON.stringify({role, job_title, login_no: v('no'), full_name: v('name'), password: v('pass')})});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || d.message || r.status);
+      x.reset();
+      msg.textContent = '✅ أُنشئ الحساب' + (d.lessons ? '، ورُبط به ' + d.lessons + ' حصة' : '');
+    } catch (err) { msg.textContent = 'لم يُنشأ: ' + err.message; }
+    b.disabled = false; scrollTo(0, 0);
     return;
   }
   let table, row, opt = {}, q = '';
