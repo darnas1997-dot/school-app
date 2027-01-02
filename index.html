@@ -101,7 +101,7 @@ async function show() {
 }
 
 let sec = null;
-const ICONS = [['موظف','➕'],['استيراد الطلبة','👥'],['استيراد الجدول','📥'],['إعلان','📢'],['امتحان','📝'],['رسائل','✉️'],['مراسلة','✉️'],['صحية','🩺'],['حضور المدرسين','🧑‍🏫'],['مدرس','🧑‍🏫'],['الغياب','🚫'],['الجدول','🗓️'],['حصصي','🗓️'],['الطلبة','👥']];
+const ICONS = [['الكنترول','🎓'],['موظف','➕'],['استيراد الطلبة','👥'],['استيراد الجدول','📥'],['إعلان','📢'],['امتحان','📝'],['رسائل','✉️'],['مراسلة','✉️'],['صحية','🩺'],['حضور المدرسين','🧑‍🏫'],['مدرس','🧑‍🏫'],['الغياب','🚫'],['الجدول','🗓️'],['حصصي','🗓️'],['الطلبة','👥']];
 
 function layout() {
   const groups = [], home = [];
@@ -139,6 +139,34 @@ async function attendance(c, q) {
 const TS = {late:'متأخر', absent:'غائب', leave:'إجازة'};
 const KINDS = {monthly:'تطبيق شهري', exercise:'تمرين', midterm:'امتحان نصفي', final:'امتحان نهائي'};
 const title = t => '<h3>' + t + '</h3>';
+const Y = (d => { const y = d.getFullYear() - (d.getMonth() < 7 ? 1 : 0); return y + '-' + (y + 1); })(new Date());
+const RES = {pass:'ناجح', fail:'راسب'};
+const opts = (C, sel) => C.map(c => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+const fields = (k, C) => `<input name="no" inputmode="numeric" pattern="[0-9]{4}" required placeholder="رقم الطالب (4 أرقام)" value="${esc(k.student_no || '')}"><input name="name" required placeholder="اسم الطالب" value="${esc(k.full_name || '')}"><select name="c">${opts(C, k.class_id)}</select>`;
+
+async function control() {
+  const C = await api('/rest/v1/classes?select=id,name&order=id');
+  const S = await api('/rest/v1/students?select=id,full_name,student_no,class_id&order=class_id,full_name');
+  const R = await api('/rest/v1/year_results?select=student_id,result&year=eq.' + Y);
+  return title('الكنترول') + '<details><summary>➕ إضافة طالب جديد</summary><form data-form="stnew">' + fields({}, C) + '<button class="go">إضافة الطالب</button></form></details>' +
+    '<input id="find" placeholder="ابحث بالاسم أو الرقم أو الفصل">' +
+    '<div>' + S.map(k => {
+      const c = C.find(x => x.id === k.class_id), r = R.find(x => x.student_id === k.id);
+      return `<button data-edit="${k.id}">${esc(k.full_name)} (${esc(k.student_no)})، ${esc(c ? c.name : '')}${r ? '، ' + RES[r.result] : ''}</button>`;
+    }).join('') + '</div>';
+}
+
+async function editStudent(id) {
+  try {
+    const C = await api('/rest/v1/classes?select=id,name&order=id');
+    const k = (await api('/rest/v1/students?select=id,full_name,student_no,class_id&id=eq.' + id))[0];
+    const r = (await api('/rest/v1/year_results?select=result&student_id=eq.' + id + '&year=eq.' + Y))[0];
+    app.innerHTML = `<button data-r="1">رجوع</button><form data-form="stedit" data-id="${k.id}">${fields(k, C)}<button class="go">حفظ التعديل أو النقل</button></form>` +
+      `<form data-form="result" data-id="${k.id}"><p>نتيجة ${Y}: <b>${r ? RES[r.result] : 'لم تُحدد'}</b></p><button class="go" value="pass">ناجح</button><button class="bad" value="fail">راسب</button></form>`;
+    msg.textContent = '';
+    scrollTo(0, 0);
+  } catch (err) { msg.textContent = 'خطأ (' + err.message + ')'; }
+}
 
 async function extras() {
   let h = '';
@@ -175,6 +203,9 @@ async function extras() {
       '</select><input name="subject" required placeholder="المادة"><select name="kind">' + Object.keys(KINDS).map(k => `<option value="${k}">${KINDS[k]}</option>`).join('') +
       '</select><input type="date" name="on" required><button class="go">حفظ الموعد</button></form>';
   }
+  if (me.role === 'a' || me.role === 'k') {
+    try { h += await control(); } catch (err) { h += title('الكنترول') + '<p>تعذر التحميل (' + err.message + ')</p>'; }
+  }
   if (me.role === 'a' || me.role === 's') {
     const M = await api('/rest/v1/messages?select=body,students(full_name)&to_role=eq.' + me.role + '&order=created_at.desc');
     h += title('رسائل أولياء الأمور') + (M.length ? M.map(m => `<p>ولي أمر ${esc(m.students ? m.students.full_name : '')}: ${esc(m.body)}</p>`).join('') : '<p>لا توجد.</p>');
@@ -200,6 +231,7 @@ app.onclick = async e => {
   if (tile) { sec = tile.dataset.sec; msg.textContent = ''; await show(); scrollTo(0, 0); return; }
   if (d.home) { sec = null; await show(); scrollTo(0, 0); return; }
   if (d.r) return show();
+  if (d.edit) return editStudent(d.edit);
   if (d.pw) {
     app.innerHTML = '<button data-r="1">رجوع</button><form data-form="pw"><input type="password" name="a" minlength="8" required placeholder="رقم سري جديد (8 خانات على الأقل)"><input type="password" name="b" minlength="8" required placeholder="أعد كتابته"><button class="go">حفظ</button></form>';
     return;
@@ -253,6 +285,24 @@ app.onsubmit = async e => {
       msg.textContent = '✅ أُنشئ الحساب' + (d.lessons ? '، ورُبط به ' + d.lessons + ' حصة' : '');
     } catch (err) { msg.textContent = 'لم يُنشأ: ' + err.message; }
     b.disabled = false; scrollTo(0, 0);
+    return;
+  }
+  if (type === 'stnew' || type === 'stedit' || type === 'result') {
+    b.disabled = true;
+    try {
+      if (type === 'result')
+        await api('/rest/v1/year_results?on_conflict=student_id,year', {method: 'POST', headers: {Prefer: 'resolution=merge-duplicates'},
+          body: JSON.stringify({student_id: +x.dataset.id, year: Y, result: b.value})});
+      else {
+        const body = JSON.stringify({student_no: v('no'), full_name: v('name'), class_id: +v('c')});
+        const out = await api('/rest/v1/students' + (type === 'stedit' ? '?id=eq.' + x.dataset.id : ''),
+          {method: type === 'stedit' ? 'PATCH' : 'POST', headers: {Prefer: 'return=representation'}, body});
+        if (!out.length) throw new Error('لا توجد صلاحية');
+      }
+      await show();
+      msg.textContent = '✅ تم الحفظ';
+    } catch (err) { msg.textContent = err.message === '409' ? 'رقم الطالب مستعمل من قبل' : 'لم يُحفظ (' + err.message + ')'; b.disabled = false; }
+    scrollTo(0, 0);
     return;
   }
   let table, row, opt = {}, q = '';
@@ -309,6 +359,9 @@ async function importStudents(file) {
   } catch (err) { msg.textContent = 'فشل الاستيراد (' + err.message + ')'; }
   scrollTo(0, 0);
 }
+app.oninput = e => {
+  if (e.target.id === 'find') for (const b of e.target.nextElementSibling.children) b.hidden = !b.textContent.includes(e.target.value.trim());
+};
 app.onchange = e => {
   if (e.target.id === 'stu' && e.target.files[0]) importStudents(e.target.files[0]);
   if (e.target.id === 'imp' && e.target.files[0]) importFile(e.target.files[0]); if (e.target.id === 'dt' && e.target.value) { date = e.target.value; show(); } };
